@@ -57,7 +57,9 @@
             const $ = (id) => document.getElementById(id);
             const $make = (element) => document.createElement(element);
             var cells = {}
-            
+            let solved = false;
+
+
             var ground = $('ground');
             const width = 10;
             const height = 10;
@@ -65,49 +67,56 @@
             const ay = Math.floor(Math.random()*height)
             const bx = Math.floor(Math.random()*width)
             const by = Math.floor(Math.random()*height)
-            for(let y=0;y<height;y++) {
-                var row = $make('div');
-                row.classList.add('row')
-                for(let x=0;x<width;x++) {
-                    var cell = $make('div');
-                    cells[`${y}-${x}`] = {origin:'',g:undefined,h:undefined,explored:false,calculated:false};
-                    cell.id = `${y}-${x}`;
-                    cell.classList.add('cell')
-                    if (y==ay && x==ax) {
-                        cell.innerHTML = `<div class='gh'><g id='${y}-${x}-g'></g><h id='${y}-${x}-h'></h></div>A`
-                        cell.style.backgroundColor = "#299BC3"
+            const base_h_cost = Math.trunc(Math.sqrt((Math.abs(ax - bx)*Math.abs(ax - bx))+(Math.abs(ay - by)*Math.abs(ay - by)))*10)
+            cells[`${ay}-${ax}`] = {origin:'',g:0,h:base_h_cost,explored:false,calculated:true};
+            
+            setup_board()
+            function setup_board() {
+                for(let y=0;y<height;y++) {
+                    var row = $make('div');
+                    row.classList.add('row')
+                    for(let x=0;x<width;x++) {
+                        var cell = $make('div');
+                        cell.id = `${y}-${x}`;
+                        cell.classList.add('cell')
+                        if (y==ay && x==ax) {
+                            cell.innerHTML = `<div class='gh'><g id='${y}-${x}-g'></g><h id='${y}-${x}-h'></h></div>A`
+                            cells[`${y}-${x}`] = {origin:'',g:0,h:0,explored:false,calculated:false};
+                            cell.style.backgroundColor = "#299BC3"
+                        }
+                        else if (y==by && x==bx) {
+                            cell.innerHTML = `<div class='gh'><g id='${y}-${x}-g'></g><h id='${y}-${x}-h'></h></div>B`
+                            cells[`${y}-${x}`] = {origin:'',g:0,h:0,explored:true,calculated:false};
+                            cell.style.backgroundColor = "#299BC3"
+                        } else if(Math.random() > 0.8) {
+                            cell.classList.add('wall')
+                            cell.innerHTML = 'wall'
+                        } else {
+                            cell.innerHTML = `<div class='gh'><g id='${y}-${x}-g'></g><h id='${y}-${x}-h'></h></div><f id='${y}-${x}-f'></f>`
+                        }
+                        cell.addEventListener('click', () => {calculate_costs(x,y)});
+                        row.appendChild(cell);
                     }
-                    else if (y==by && x==bx) {
-                        cell.innerHTML = `<div class='gh'><g id='${y}-${x}-g'></g><h id='${y}-${x}-h'></h></div>B`
-                        cell.style.backgroundColor = "#299BC3"
-                    } else if(Math.random() > 0.8) {
-                        cell.classList.add('wall')
-                        cell.innerHTML = 'wall'
-                    } else {
-                        cell.innerHTML = `<div class='gh'><g id='${y}-${x}-g'></g><h id='${y}-${x}-h'></h></div><f id='${y}-${x}-f'></f>`
-                    }
-                    cell.addEventListener('click', () => {setGcosts(x,y)});
-                    row.appendChild(cell);
+                    ground.appendChild(row);
                 }
-                ground.appendChild(row);
             }
 
             function trace_path(x,y) {
                 var tx = x;
                 var ty = y;
-                const reveal = setInterval(function() {
+
+                while (tx!=ax || ty!=ay) {
                     $(`${ty}-${tx}`).style.backgroundColor = "#299BC3"
                     let origin = cells[`${ty}-${tx}`]['origin']
-                    console.log(`${ty}-${tx} -- ${cells[`${ty}-${tx}`]['origin']}`)
                     ty = parseInt(origin.split('-')[0])
                     tx = parseInt(origin.split('-')[1])
                     if (tx==ax && ty==ay) {
                         clearInterval(reveal)
                     }
-                },100)
+                }
             }
 
-            function setGcosts(x,y) {
+            function calculate_costs(x,y) {
                 const base_cost = cells[`${y}-${x}`]['g']
                 for(let ny=-1;ny<=1;ny++) {
                     if (y+ny<0 || y+ny>=height) continue;
@@ -116,6 +125,12 @@
                         let cell_id = `${y+ny}-${x+nx}`;
                         let new_g_cost = base_cost || 0;
                         if (x+nx<0 || x+nx>=width) continue;
+                        if ((ny!=0 && nx!=0) || $(cell_id).innerHTML=='wall') continue;
+                        
+                        if (!cells[cell_id]) {
+                            cells[cell_id] = {origin:`${y}-${x}`,g:0,h:0,explored:false};
+                        }
+
                         if ($(cell_id).innerHTML=='wall') {
                             new_g_cost += Infinity
                         } else if (nx==0 || ny==0) {
@@ -124,16 +139,17 @@
                             continue
                             new_g_cost += 14
                         }
-                        const current_cost = cells[cell_id]['g']
-                        if ((current_cost!=undefined && current_cost<new_g_cost) || cells[cell_id]['explored']==true) {
-                            continue
-                        }
                         // check if reached the target cell
                         if (y+ny==by && x+nx==bx) {
+                            solved = true;
                             trace_path(x,y);
                             break
                         }
                         // end
+                        const current_cost = cells[cell_id]['g']
+                        if ((current_cost!=0 && current_cost<new_g_cost) || cells[cell_id]['explored']==true || (ny==0 && nx==0)) {
+                            continue
+                        }
                         // set g cost
                         cells[cell_id]['origin'] = `${y}-${x}`
                         cells[cell_id]['g'] = new_g_cost
@@ -164,6 +180,44 @@
                 }
             }
 
+            const solve = setInterval(function() {
+                let lowest_f = undefined
+                let lowest_h = undefined
+                let lowest_key = undefined
+                let trapped = true
+                Object.entries(cells).forEach(([key, value]) => {
+                    let g = value['g']
+                    let h = value['h']
+                    let f = g+h
+                    if (value['explored']!=true) {
+                        trapped = false
+                        if (lowest_f == undefined) {
+                            lowest_f = f
+                            lowest_h = h
+                            lowest_key = key
+                        } else {
+                            if (f<lowest_f) {
+                                lowest_f = f
+                                lowest_h = h
+                                lowest_key = key
+                            } else if(lowest_f == f && h<lowest_h) {
+                                lowest_f = f
+                                lowest_h = h
+                                lowest_key = key
+                            }
+                        }
+                    }
+                });
+                if (trapped) {
+                    alert("No valid path found!");
+                    clearInterval(solve)
+                } else {
+                    $(lowest_key).click()
+                }
+                if (solved==true) {
+                    clearInterval(solve)
+                }
+            },50)
 
         </script>
     </body>

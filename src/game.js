@@ -1,104 +1,94 @@
 const $ = (id) => document.getElementById(id);
 
 class Game {
-    constructor(width=640,height=640) {
-        this.width = width
-        this.height = height
-        this.container = $('game_container')
+    constructor(width = 640, height = 640) {
+        this.width = width;
+        this.height = height;
+        this.container = $('game_container');
         this.canvas = document.createElement('canvas');
-        this.cell = {
-            width:10,
-            height:10
-        }
+        this.ctx = this.canvas.getContext('2d');
+        this.cell = { width: 10, height: 10 };
         this.game_state = new BigUint64Array(64);
-        this.prev_apple = {
-            x:-1,
-            y:-1
-        }
+        this.prev_apple = { x: -1, y: -1 };
         this.snake_state = [];
         this.snake_dir = ['right'];
-        this.snake_base_len = 30;
+        this.snake_base_len = 5;
+        this.move_constantly = false;
     }
 
     _init() {
         this.canvas.width = this.width;
         this.canvas.height = this.height;
         this.container.appendChild(this.canvas);
-        for (var i=0;i<this.snake_base_len;i++) {
-            this.snake_state[i] = ((32-i)<<8) | 32;
+        
+        for (let i = 0; i < this.snake_base_len; i++) {
+            const x = (32 - i + 64) % 64;
+            this.snake_state[i] = (x << 8) | 32;
         }
+
         this.lastTime = 0;
         this.tickCounter = 0;
-        this.tickInterval = 100;
+        this.tickInterval = 75;
     }
 
     start() {
         this._init();
         this.draw_background();
-        this.drop_apple();
         this.drop_snake();
-        this.draw_cells();
+        this.drop_apple();
+        this.draw_all();
         requestAnimationFrame((ts) => {
-            this.lastTime = ts; // Initialize with real timestamp
+            this.lastTime = ts;
             this.gameLoop(ts);
         });
     }
 
     draw_background() {
-        const ctx = this.canvas.getContext('2d')
-        ctx.fillStyle = '#121314'
-        ctx.fillRect(0,0,this.width,this.height)
+        this.ctx.fillStyle = '#191A1B';
+        this.ctx.fillRect(0, 0, this.width, this.height);
     }
 
     isZero(x, y) {
-        return ((this.game_state[y] & (1n << (63n - BigInt(x)))) === 0n);
+        return (this.game_state[y] & (1n << (63n - BigInt(x)))) === 0n;
     }
 
-    set(x,y) {
-        this.game_state[y] |= 1n<<(63n-BigInt(x))
+    set(x, y) {
+        this.game_state[y] |= 1n << (63n - BigInt(x));
     }
 
-    reset(x,y) {
-        this.game_state[y] &= ~(1n<<(63n-BigInt(x)))
+    reset(x, y) {
+        this.game_state[y] &= ~(1n << (63n - BigInt(x)));
     }
 
-    draw_cells() {
-        const ctx = this.canvas.getContext('2d')
-        const [height,width,ch,cw] = [this.height,this.width,this.cell.height,this.cell.width]
-        const spacing = 0
-        for(var y=0;y<height/ch;y++) {
-            for(var x=0;x<width/cw;x++) {
-                if (this.isZero(x, y)) {
-                    ctx.fillStyle = '#191A1B';
-                } else if (x === this.prev_apple.x && y === this.prev_apple.y) {
-                    ctx.fillStyle = '#10b981'; // Green apple
-                } else {
-                    ctx.fillStyle = '#ca0000'; // Red snake
-                }
-                ctx.fillRect(x*cw+spacing,y*ch+spacing,cw-spacing,ch-spacing);
-            }
+    draw_cell(x, y, color) {
+        this.ctx.fillStyle = color;
+        this.ctx.fillRect(x * this.cell.width, y * this.cell.height, this.cell.width, this.cell.height);
+    }
+
+    draw_all() {
+        this.draw_background();
+        this.draw_cell(this.prev_apple.x, this.prev_apple.y, '#10b981');
+        for (const segment of this.snake_state) {
+            this.draw_cell(segment >> 8, segment & 0xFF, '#ca0000');
         }
     }
 
     drop_apple() {
         let x, y;
-        // Keep rolling until an empty bitboard spot is found
         do {
             x = Math.floor(Math.random() * 64);
             y = Math.floor(Math.random() * 64);
         } while (!this.isZero(x, y));
 
-        this.set(x, y);
         this.prev_apple.x = x;
         this.prev_apple.y = y;
+        this.draw_cell(x, y, '#10b981');
     }
 
     drop_snake() {
-        for (var seg = 0;seg<this.snake_state.length;seg++) {
-            const segment = this.snake_state[seg]
-            const x = segment>>8
-            const y = segment&0xFF
-            this.set(x,y)
+        for (let i = 0; i < this.snake_state.length; i++) {
+            const segment = this.snake_state[i];
+            this.set(segment >> 8, segment & 0xFF);
         }
     }
 
@@ -111,30 +101,31 @@ class Game {
             case 'left':  headX -= 1; break;
             case 'up':    headY -= 1; break;
             case 'down':  headY += 1; break;
+            default: break;
         }
 
-        // Wrap bounds
         headX = (headX + 64) % 64;
         headY = (headY + 64) % 64;
 
         const ateApple = (this.prev_apple.x === headX && this.prev_apple.y === headY);
 
-        // 1. Remove tail first if not growing
         if (!ateApple) {
             const tail = this.snake_state.pop();
-            this.reset(tail >> 8, tail & 0xFF);
+            const tailX = tail >> 8;
+            const tailY = tail & 0xFF;
+            this.reset(tailX, tailY);
+            this.draw_cell(tailX, tailY, '#191A1B');
         }
 
-        // 2. O(1) Collision Check via Bitboard
-        // If the bit is already occupied and it isn't the apple, the snake collided with itself.
-        if (!this.isZero(headX, headY) && !ateApple) {
-            return false; // Collision detected (Game Over)
+        // Self-collision check
+        if (!this.isZero(headX, headY)) {
+            return false;
         }
 
-        // 3. Place new head
         const newHead = (headX << 8) | headY;
         this.snake_state.unshift(newHead);
         this.set(headX, headY);
+        this.draw_cell(headX, headY, '#ca0000');
 
         if (ateApple) {
             this.drop_apple();
@@ -144,33 +135,29 @@ class Game {
             this.snake_dir.shift();
         }
 
-        return true; // Move successful
-    }
-
-    tick() {
-        this.move(this.snake_dir);
-        this.draw_cells();
+        return true;
     }
 
     gameLoop(timestamp = 0) {
-        const deltaTime = timestamp - this.lastTime;
+        const rawDelta = timestamp - this.lastTime;
         this.lastTime = timestamp;
 
-        this.tickCounter += deltaTime;
-        if (this.tickCounter >= this.tickInterval) {
+        this.tickCounter += Math.min(rawDelta, 100);
+        while (this.tickCounter >= this.tickInterval) {
             const isAlive = this.move(this.snake_dir);
-            
             if (!isAlive) {
-                this.container.style.filter = "grayscale(1)";
-                return; // Stop the animation loop
+                this.canvas.style.filter = 'grayscale(1)';
+                return;
             }
-
-            this.draw_cells();
             this.tickCounter -= this.tickInterval;
         }
+
         requestAnimationFrame((ts) => this.gameLoop(ts));
     }
 }
+
+const game = new Game();
+game.start();
 
 window.addEventListener('keydown', (event) => {
     const last = game.snake_dir[game.snake_dir.length - 1];

@@ -103,8 +103,8 @@
             let ay = Math.floor(rand()*height)
             let bx = Math.floor(rand()*width)
             let by = Math.floor(rand()*height)
-            const base_h_cost = Math.trunc(Math.sqrt((Math.abs(ax - bx)*Math.abs(ax - bx))+(Math.abs(ay - by)*Math.abs(ay - by)))*10)
-            cells[`${ay}-${ax}`] = {origin:'',g:0,h:base_h_cost,explored:false,calculated:true};
+            // const base_h_cost = Math.trunc(Math.sqrt((Math.abs(ax - bx)*Math.abs(ax - bx))+(Math.abs(ay - by)*Math.abs(ay - by)))*10)
+            // cells[`${ay}-${ax}`] = {origin:'',g:0,h:base_h_cost,explored:false,calculated:true};
             
 
             function setup_board() {

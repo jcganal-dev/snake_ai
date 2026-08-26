@@ -1,20 +1,27 @@
 const $ = (id) => document.getElementById(id);
 
 class Game {
-    constructor(width = 640, height = 640) {
+    constructor(width = 400, height = 400, board_width = 20, board_height = 20) {
         this.width = width;
         this.height = height;
+        this.board_width = Math.min(board_width, 64);
+        this.board_height = Math.min(board_height, 64);
         this.container = $('game_container');
         this.canvas = document.createElement('canvas');
         this.ctx = this.canvas.getContext('2d');
-        this.cell = { width: 10, height: 10 };
+        this.cell = { width: this.width/this.board_width, height: this.height/this.board_height };
         this.game_state = new BigUint64Array(64);
         this.prev_apple = { x: -1, y: -1 };
         this.snake_state = [];
         this.snake_dir = ['right'];
-        this.snake_base_len = 5;
+        this.snake_base_len = 3;
         this.move_constantly = false;
         this.ai_mode = true;
+        this.snake_color = "#00ca00"
+        this.apple_color = "#ca0000"
+        this.lastTime = 0;
+        this.tickCounter = 0;
+        this.tickInterval = 10;
     }
     
     getter() {
@@ -22,10 +29,19 @@ class Game {
         const ax = (this.snake_state[0] >> 8);
         const bx = this.prev_apple.x;
         const by = this.prev_apple.y;
-        const height = 64;
-        const width = 64;
+        const height = this.board_height;
+        const width = this.board_width;
         const snake_state = this.snake_state;
         return {ay:ay,ax:ax,by:by,bx:bx,height:height,width:width,snake_state:snake_state}
+    }
+
+    get_tail() {
+        if (this.snake_state.length === 0) return null;
+        const tail = this.snake_state[this.snake_state.length - 1];
+        return {
+            x: tail >> 8,
+            y: tail & 0xFF
+        };
     }
 
     set_snake_dir(dir) {
@@ -38,14 +54,12 @@ class Game {
         this.container.appendChild(this.canvas);
         this.canvas.id = 'canvas'
         
+        let startX = Math.floor(this.board_width / 2);
+        let startY = Math.floor(this.board_height / 2);
         for (let i = 0; i < this.snake_base_len; i++) {
-            const x = (32 - i + 64) % 64;
-            this.snake_state[i] = (x << 8) | 32;
+            const x = (startX - i + this.board_width) % this.board_width;
+            this.snake_state[i] = (x << 8) | startY;
         }
-
-        this.lastTime = 0;
-        this.tickCounter = 0;
-        this.tickInterval = 10;
     }
 
     start() {
@@ -82,29 +96,73 @@ class Game {
         this.ctx.fillRect(x * this.cell.width, y * this.cell.height, this.cell.width, this.cell.height);
     }
 
+    draw_snake_segment(index) {
+        const segment = this.snake_state[index];
+        const x = segment >> 8;
+        const y = segment & 0xFF;
+
+        const margin = 2;
+        this.ctx.fillStyle = this.snake_color;
+        
+        const W = this.cell.width;
+        const H = this.cell.height;
+
+        this.ctx.fillRect(x * W + margin, y * H + margin, W - 2 * margin, H - 2 * margin);
+
+        if (index > 0) {
+            const prev = this.snake_state[index - 1];
+            const px = prev >> 8;
+            const py = prev & 0xFF;
+            if (px === x - 1) this.ctx.fillRect(x * W, y * H + margin, margin, H - 2 * margin);
+            if (px === x + 1) this.ctx.fillRect(x * W + W - margin, y * H + margin, margin, H - 2 * margin);
+            if (py === y - 1) this.ctx.fillRect(x * W + margin, y * H, W - 2 * margin, margin);
+            if (py === y + 1) this.ctx.fillRect(x * W + margin, y * H + H - margin, W - 2 * margin, margin);
+        }
+
+        if (index < this.snake_state.length - 1) {
+            const next = this.snake_state[index + 1];
+            const nx = next >> 8;
+            const ny = next & 0xFF;
+            if (nx === x - 1) this.ctx.fillRect(x * W, y * H + margin, margin, H - 2 * margin);
+            if (nx === x + 1) this.ctx.fillRect(x * W + W - margin, y * H + margin, margin, H - 2 * margin);
+            if (ny === y - 1) this.ctx.fillRect(x * W + margin, y * H, W - 2 * margin, margin);
+            if (ny === y + 1) this.ctx.fillRect(x * W + margin, y * H + H - margin, W - 2 * margin, margin);
+        }
+    }
+
     draw_all() {
         this.draw_background();
-        this.draw_cell(this.prev_apple.x, this.prev_apple.y, '#10b981');
-        for (const segment of this.snake_state) {
-            this.draw_cell(segment >> 8, segment & 0xFF, '#ca0000');
+        this.draw_cell(this.prev_apple.x, this.prev_apple.y, this.apple_color);
+        for (let i = 0; i < this.snake_state.length; i++) {
+            this.draw_snake_segment(i);
         }
     }
 
     drop_apple() {
-        let x, y;
-        do {
-            x = Math.floor(Math.random() * 64);
-            y = Math.floor(Math.random() * 64);
-        } while (!this.isZero(x, y));
+        if (this.snake_state.length >= this.board_width * this.board_height) {
+            console.log("Snake filled the board! You win!");
+            this.prev_apple.x = -1;
+            this.prev_apple.y = -1;
+            return;
+        }
 
-        this.prev_apple.x = x;
-        this.prev_apple.y = y;
-        this.draw_cell(x, y, '#10b981');
-        let states = game.getter()
-        const ai = new AI(states['height'],states['width'])
-        ai.setup_board(states['ay'],states['ax'],states['by'],states['bx'],states['snake_state'])
-        let moves = ai.solve()
-        game.set_snake_dir(moves)
+        let empty_spots = [];
+        for (let i = 0; i < this.board_width; i++) {
+            for (let j = 0; j < this.board_height; j++) {
+                if (this.isZero(i, j)) {
+                    empty_spots.push({x: i, y: j});
+                }
+            }
+        }
+
+        if (empty_spots.length > 0) {
+            const spot = empty_spots[Math.floor(Math.random() * empty_spots.length)];
+            this.prev_apple.x = spot.x;
+            this.prev_apple.y = spot.y;
+            this.draw_cell(this.prev_apple.x, this.prev_apple.y, this.apple_color);
+        }
+
+        
     }
 
     drop_snake() {
@@ -126,7 +184,7 @@ class Game {
             default: break;
         }
 
-        if (headX > 63 || headX<0 || headY>63 || headY<0) {
+        if (headX >= this.board_width || headX < 0 || headY >= this.board_height || headY < 0) {
             console.log(`Out of bounds! Last move ${dir[0]}`)
             return false
         }
@@ -139,6 +197,16 @@ class Game {
             const tailY = tail & 0xFF;
             this.reset(tailX, tailY);
             this.draw_cell(tailX, tailY, '#191A1B');
+
+            if (this.snake_state.length > 0) {
+                const newTail = this.snake_state[this.snake_state.length - 1];
+                this.draw_cell(newTail >> 8, newTail & 0xFF, '#191A1B');
+                this.draw_snake_segment(this.snake_state.length - 1);
+            }
+        } else {
+            // If we ate the apple, clear the remaining moves to force the AI to recalculate!
+            // The previous path is no longer valid because the snake grew and the target changed.
+            this.snake_dir.length = 1;
         }
 
         // Self-collision check
@@ -150,14 +218,39 @@ class Game {
         const newHead = (headX << 8) | headY;
         this.snake_state.unshift(newHead);
         this.set(headX, headY);
-        this.draw_cell(headX, headY, '#ca0000');
+
+        if (this.snake_state.length > 1) {
+            const oldHead = this.snake_state[1];
+            this.draw_cell(oldHead >> 8, oldHead & 0xFF, '#191A1B');
+            this.draw_snake_segment(1);
+        }
+
+        this.draw_snake_segment(0);
 
         if (ateApple) {
             this.drop_apple();
         }
 
-        if (dir.length > 1) {
-            this.snake_dir.shift();
+        if (this.snake_state.length >= this.board_width * this.board_height) {
+            console.log("You win! Game over.");
+            return false; // Gracefully stop the game
+        }
+
+        // We executed the first move, so remove it from the queue
+        this.snake_dir.shift();
+
+        if (this.snake_dir.length === 0) {
+            let states = game.getter()
+            const ai = new AI(states['height'],states['width'])
+            ai.setup_board(states['ay'],states['ax'],states['by'],states['bx'],states['snake_state'])
+            let moves = ai.solve()
+            if (moves.length <= 0) {
+                ai.setup_board(states['ay'],states['ax'],states['by'],states['bx'],states['snake_state'])
+                moves = ai.solve(true)
+            } else {
+                this.canvas.style.filter = '';
+            }
+            game.set_snake_dir(moves)
         }
 
         return true;
@@ -171,7 +264,6 @@ class Game {
         while (this.tickCounter >= this.tickInterval) {
             const isAlive = this.move(this.snake_dir);
             if (!isAlive) {
-                this.canvas.style.filter = 'grayscale(1)';
                 return;
             }
             this.tickCounter -= this.tickInterval;
